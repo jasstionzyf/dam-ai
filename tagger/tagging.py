@@ -224,6 +224,12 @@ async def _run_item(
                     else:
                         out = _parse_json_content(content)
                         if out is _UNPARSEABLE:
+                            ch = r.json()["choices"][0]
+                            logger.warning(
+                                "RAW UNPARSEABLE finish=%s usage=%s content[:800]=%r",
+                                ch.get("finish_reason"), r.json().get("usage"),
+                                (content or "")[:800],
+                            )
                             code, message = "output_invalid", "model output is not valid JSON"
                         elif not validator.is_valid(out):
                             code, message = "output_invalid", \
