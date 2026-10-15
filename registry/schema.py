@@ -8,6 +8,7 @@ Invalid registry (bad YAML, missing/unknown fields, duplicates) refuses startup.
 from __future__ import annotations
 
 import dataclasses
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -168,7 +169,22 @@ def load_registry(path: str | Path) -> dict[str, ModelSpec]:
         spec = _parse_entry(raw, i)
         _require(spec.name not in specs, f"duplicate model name: {spec.name}")
         specs[spec.name] = spec
+
+    # DAMAI_MODELS: optional comma-separated load allowlist (e.g. "clip-vit-l14").
+    # Unset/empty = load every registered model (backward compatible). Names are
+    # matched against the registry; an unknown name is a fatal typo. Applied here
+    # (single entry) so both the API listing and the manager background loader
+    # see the same filtered set.
+    allow = [n.strip() for n in os.environ.get("DAMAI_MODELS", "").split(",") if n.strip()]
+    if allow:
+        unknown = [n for n in allow if n not in specs]
+        if unknown:
+            raise RegistryError(
+                f"DAMAI_MODELS lists unknown models: {unknown} (registry has {sorted(specs)})"
+            )
+        specs = {n: specs[n] for n in allow}
     return specs
+
 
 
 def load_registry_or_die(path: str | Path) -> dict[str, ModelSpec]:

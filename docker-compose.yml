@@ -58,7 +58,7 @@ services:
   embedder:
     profiles: ["embedder"]
     # GPU engine: /v1/embeddings over 4 registered models (see registry/models.yaml).
-    image: dam-ai/embedder:v0.2.0
+    image: dam-ai/embedder:v0.2.1
     build:
       context: .
       dockerfile: deploy/embedder/Dockerfile
@@ -73,6 +73,7 @@ services:
       - DAMAI_REGISTRY=/app/dam-ai/registry/models.yaml
       - HF_HUB_OFFLINE=1
       - TRANSFORMERS_OFFLINE=1
+      - DAMAI_MODELS=clip-vit-l14
     deploy:
       resources:
         reservations:
