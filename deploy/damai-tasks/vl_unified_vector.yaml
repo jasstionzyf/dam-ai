@@ -1,0 +1,125 @@
+# Business task template (source of truth: image-front-api repo, deploy/damai-tasks/).
+# Migrated verbatim from vcgImageAI/subProjects/imageSearch/fieldsMapper/
+# vlUnifiedFieldMapper.py VECTOR_SYSTEM + VECTOR_PROMPT (T12, card t_9545a500).
+# JSON comments inside the original prompt are kept as comment lines (they are
+# instructions to the model, not YAML comments). Schema derived from the field
+# spec; guided decoding enforces it server-side.
+name: vl_unified_vector
+version: 1
+model_default: qwen3.5-4b
+allowed_models: [qwen3.5-4b]
+images: {min: 1, max: 1}
+description: "Vector graphic unified analysis (is_vector/style/complexity/color/form/subject/use_case/culture/editability + shared meta fields)."
+prompt: |
+  You are a vector graphic analyzer. Output ONLY valid JSON, no markdown or surrounding text.
+
+  Analyze this vector graphic/illustration. Output JSON:
+  {
+    "is_vector": true,
+    "style": [{"value":"string","weight":0.0}],     // from: flat,3d,line,handdrawn,mesh_gradient,isometric,skeuomorphic,pixel,memphis,minimalism,decorative
+    "complexity": [{"value":"string","weight":0.0}], // from: icon,element,spot_illustration,scene_illustration,pattern_simple,pattern_complex
+    "color": [{"value":"string","weight":0.0}],      // from: monochrome,multicolor,high_saturation,low_saturation,black_white,gradient,pastel,dark_mode
+    "form": [{"value":"string","weight":0.0}],       // from: geometric,organic,abstract,concrete,modular,layered,text_graphic
+    "subject": [{"value":"string","weight":0.0}],    // from: people,animal,object,scene,symbol,holiday,industry,food,finance,technology,nature,education,medical_health,business_office
+    "use_case": [{"value":"string","weight":0.0}],   // from: banner,icon,pattern,infographic,card,logo,poster,ui_component,presentation
+    "culture": {"region":["string"],"mood":["string"]}, // region: chinese,western,japanese_korean,universal | mood: professional,playful,warm,tech,retro,modern
+    "editability": [{"value":"string","weight":0.0}],  // from: layered_source,simple_vector,raster_look
+
+    // Shared photo fields (for images_meta):
+    "nsfw_score": 0.0,
+    "quality": 0,                    // Vector aesthetic 1-10:
+                                      //   1-3: Poor — rough lines, bad proportions, cluttered, amateur
+                                      //   4-6: Average — clean but basic, functional, uninspired
+                                      //   7-8: Good — crisp lines, well-proportioned, professional polish
+                                      //   9-10: Excellent — exceptional design, perfect balance, top-tier brand quality
+    "caption": "string",
+    "description": "string",
+    "title_en": "string",            // English title, 3-8 words
+    "title_ch": "string",            // Natural Chinese translation of title_en
+    "orientation": "horizontal|vertical|square",
+    "imageType": "vector",
+    "colors": ["string"]
+  }
+  Weights: 0.0-1.0 confidence. Only include tags you are confident about.
+schema:
+  type: object
+  properties:
+    is_vector: {type: boolean}
+    style:
+      type: array
+      items:
+        type: object
+        properties: {value: {type: string}, weight: {type: number, minimum: 0, maximum: 1}}
+        required: [value, weight]
+        additionalProperties: false
+    complexity:
+      type: array
+      items:
+        type: object
+        properties: {value: {type: string}, weight: {type: number, minimum: 0, maximum: 1}}
+        required: [value, weight]
+        additionalProperties: false
+    color:
+      type: array
+      items:
+        type: object
+        properties: {value: {type: string}, weight: {type: number, minimum: 0, maximum: 1}}
+        required: [value, weight]
+        additionalProperties: false
+    form:
+      type: array
+      items:
+        type: object
+        properties: {value: {type: string}, weight: {type: number, minimum: 0, maximum: 1}}
+        required: [value, weight]
+        additionalProperties: false
+    subject:
+      type: array
+      items:
+        type: object
+        properties: {value: {type: string}, weight: {type: number, minimum: 0, maximum: 1}}
+        required: [value, weight]
+        additionalProperties: false
+    use_case:
+      type: array
+      items:
+        type: object
+        properties: {value: {type: string}, weight: {type: number, minimum: 0, maximum: 1}}
+        required: [value, weight]
+        additionalProperties: false
+    culture:
+      type: object
+      properties:
+        region: {type: array, items: {type: string}}
+        mood: {type: array, items: {type: string}}
+      required: [region, mood]
+      additionalProperties: false
+    editability:
+      type: array
+      items:
+        type: object
+        properties: {value: {type: string}, weight: {type: number, minimum: 0, maximum: 1}}
+        required: [value, weight]
+        additionalProperties: false
+    nsfw_score:
+      type: number
+      minimum: 0
+      maximum: 1
+    quality:
+      type: integer
+      minimum: 1
+      maximum: 10
+    caption: {type: string}
+    description: {type: string}
+    title_en: {type: string}
+    title_ch: {type: string}
+    orientation:
+      type: string
+      enum: [horizontal, vertical, square]
+    imageType: {type: string, enum: [vector]}
+    colors:
+      type: array
+      items: {type: string}
+  required: [is_vector, style, complexity, color, form, subject, use_case, culture, editability, nsfw_score, quality, caption, description, title_en, title_ch, orientation, imageType, colors]
+  additionalProperties: false
+params: {temperature: 0.1, max_tokens: 1024, chat_template_kwargs: {enable_thinking: false}}
