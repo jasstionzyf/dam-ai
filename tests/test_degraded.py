@@ -108,9 +108,9 @@ def _root_compose() -> dict:
     return yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
 
 
-def test_root_compose_has_three_engines_with_profiles():
+def test_root_compose_engines_with_profiles():
     doc = _root_compose()
-    assert set(doc["services"]) == {"classic", "embedder", "tagger"}
+    assert set(doc["services"]) == {"classic", "embedder", "tagger", "nsfw"}
     # classic = degraded-mode anchor: always up, CPU-only, embedder manager off
     classic = doc["services"]["classic"]
     assert classic["environment"]["DAMAI_EMBEDDER"] == "0"
@@ -118,13 +118,16 @@ def test_root_compose_has_three_engines_with_profiles():
     # GPU engines are opt-in profiles so a CPU box one-shot `up` never pulls them
     assert doc["services"]["embedder"]["profiles"] == ["embedder"]
     assert doc["services"]["tagger"]["profiles"] == ["tagger"]
+    assert doc["services"]["nsfw"]["profiles"] == ["nsfw"]
+    assert doc["services"]["nsfw"]["environment"]["DAMAI_ENGINE"] == "nsfw"
 
 
 def test_root_compose_matches_standalone_files():
     """Root file must mirror the standalone engine compose files (ports/env)."""
     for svc, standalone, port in [("classic", "classic.yml", "8092:8092"),
                                   ("embedder", "embedder.yml", "8090:8090"),
-                                  ("tagger", "tagger.yml", "8091:8091")]:
+                                  ("tagger", "tagger.yml", "8091:8091"),
+                                  ("nsfw", "nsfw.yml", "8093:8093")]:
         doc = yaml.safe_load((ROOT / "deploy" / "compose" / standalone)
                              .read_text(encoding="utf-8"))
         body = next(iter(doc["services"].values()))
@@ -147,3 +150,16 @@ def test_root_compose_models_mount_readonly():
         mounts = doc["services"][svc]["volumes"]
         assert any(v.startswith("/data1/mlib_data/zhaoyufei_cache/soujpg/models")
                    and v.endswith(":ro") for v in mounts), svc
+
+
+def test_root_compose_nsfw_mounts():
+    """nsfw loads weights offline from the HF cache and runs code from the repo
+    mount (engine edits need no image rebuild) — both read-only."""
+    svc = _root_compose()["services"]["nsfw"]
+    mounts = svc["volumes"]
+    assert any(v.startswith("/data/mlib_data/models/huggingface")
+               and v.endswith(":ro") for v in mounts), mounts
+    assert any(v.endswith(":/app/dam-ai:ro") for v in mounts), mounts
+    assert svc["environment"]["HF_HOME"] == "/hf"
+    assert svc["environment"]["HF_HUB_OFFLINE"] == "1"
+    assert svc["restart"] == "unless-stopped"

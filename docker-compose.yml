@@ -3,6 +3,7 @@
 #   docker compose -f docker-compose.yml up -d                     # classic only (CPU, no-GPU degraded mode)
 #   docker compose -f docker-compose.yml --profile embedder up -d  # + embedder (GPU :8090)
 #   docker compose -f docker-compose.yml --profile tagger up -d    # + tagger   (GPU :8091, co-located vLLM)
+#   docker compose -f docker-compose.yml --profile nsfw up -d      # + nsfw     (GPU :8093, ViT NSFW classifier)
 #   docker compose -f docker-compose.yml --profile embedder --profile tagger up -d   # full GPU stack
 #
 # Degraded mode contract (docs/design.md Phase 4): an engine that is not part of
@@ -126,6 +127,52 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "3" }
+
+  nsfw:
+    profiles: ["nsfw"]
+    # ViT binary NSFW classifier (Falconsai/nsfw_image_detection), GPU :8093.
+    # Runs the shared server.app with DAMAI_ENGINE=nsfw -> POST /v1/nsfw and
+    # /v1/models listing nsfw-vit only. Weights load offline from the HF cache
+    # mount (HF_HOME=/hf); preprocessing is server-side (ViTImageProcessor from
+    # the checkpoint, 224x224 — callers never resize). Code comes from the repo
+    # mount, so engine changes need no image rebuild (same pattern as classic).
+    image: dam-ai/embedder:v0.2.1
+    container_name: damai-nsfw
+    restart: unless-stopped
+    ports:
+      - "8093:8093"
+    environment:
+      DAMAI_ENGINE: nsfw
+      DAMAI_NSFW_PORT: "8093"
+      # dedicated engine deployment: no embedder manager (registry models are
+      # listed from /app/dam-ai/registry but none are loaded on this GPU)
+      DAMAI_EMBEDDER: "0"
+      DAMAI_NSFW_MODEL: Falconsai/nsfw_image_detection
+      HF_HOME: /hf
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      PYTHONPATH: /app/dam-ai
+      NVIDIA_VISIBLE_DEVICES: "0"
+    volumes:
+      - .:/app/dam-ai:ro
+      - /data/mlib_data/models/huggingface:/hf:ro
+    command: ["/opt/conda/bin/python", "-m", "nsfw.__main__"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["0"]
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://127.0.0.1:8093/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     logging:
       driver: json-file
       options: { max-size: "50m", max-file: "3" }

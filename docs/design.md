@@ -37,6 +37,7 @@ POST /v1/embeddings          # 文本/图片统一，OpenAI 兼容
 GET  /v1/models              # 模型自描述：dims / modalities / normalized
 POST /v1/tagging             # 批量打标（模板层）
 POST /v1/classify            # 传统视觉模型（image + task → scores）
+POST /v1/nsfw                # NSFW 二分类打分（独立轻量引擎 :8093）
 POST /v1/chat/completions    # vLLM 透传（逃生口）
 GET  /healthz   GET /readyz
 ```
@@ -153,7 +154,30 @@ output schema 恒一致（失败 item 走既有 error 通道，不静默吞）�
 }
 ```
 
-### 5. /v1/models
+### 5. /v1/nsfw（NSFW 审核分类，独立轻量引擎）
+
+```json
+// 请求（批量；model 固定 nsfw-vit，inputs 上限 8）
+{"model": "nsfw-vit",
+ "inputs": [{"id": "882345001", "image_base64": "..."},
+            {"id": "882345002", "image_url": "https://..."}]}
+// 响应：纯分数 + argmax 标签，不判 illegal、不读阈值（阈值归调用方）
+{"model": "nsfw-vit",
+ "results": [{"id": "882345001", "nsfw_score": 0.032, "label": "normal"}]}
+```
+
+- 模型：`Falconsai/nsfw_image_detection`（ViT，id2label 0=normal / 1=nsfw），
+  `nsfw_score = softmax(logits)[nsfw]`，与老 tools 服务 `v2/nsfwModelInfer.py` 口径一致。
+- 部署：`DAMAI_ENGINE=nsfw`，端口 8093，复用 `server.app` 与 dam-ai 现有镜像；权重从
+  HF 缓存离线加载（compose 挂 HF_HOME + `HF_HUB_OFFLINE=1`），**不进 registry/models.yaml**
+  （registry 按 `/models` 本地路径寻址 embedding 模型，分类模型走 HF repo id）。
+- 预处理锁服务端：RGB + checkpoint 自带 `ViTImageProcessor`（实际 224×224、mean/std 0.5，
+  以 preprocessor_config 为准），调用方不做 resize；换 checkpoint 才可能变。
+- 该类部署的 `/v1/models` 只列 nsfw-vit（`task=classification`、`modalities=[image]`），
+  `/readyz` 在权重加载完成前返回 `loading`，加载失败返回 `degraded`；其余引擎部署的响应不变。
+- 单图 p50 ≈15ms（GPU, batch=1），常驻显存 ≈0.8G。
+
+### 6. /v1/models
 
 ```json
 {"object": "list", "data": [{

@@ -56,15 +56,23 @@ curl -s localhost:8090/v1/embeddings -H 'Content-Type: application/json' \
 curl -s localhost:8091/v1/tagging -H 'Content-Type: application/json' -d '{
   "task": "image_caption_metadata",
   "inputs": [{"id": "a1", "image_url": "https://example.com/a.jpg"}]}'
+
+# 4. nsfw engine (ViT binary classifier, HF cache + GPU) — :8093
+DAMAI_ENGINE=nsfw DAMAI_EMBEDDER=0 HF_HOME=/data/mlib_data/models/huggingface \
+  .venv/bin/python -m nsfw.__main__
+curl -s localhost:8093/v1/nsfw -H 'Content-Type: application/json' -d '{
+  "model": "nsfw-vit",
+  "inputs": [{"id": "a1", "image_url": "https://example.com/a.jpg"}]}'
 ```
 
 Container bring-up (the supported production path) is one compose file per
 engine: `docker compose -f deploy/compose/classic.yml up -d` (same pattern for
-`embedder.yml` / `tagger.yml`; engine ports 8090/8091/8092). One file for the
-whole stack: `docker compose -f docker-compose.yml up -d` — classic always
-starts (CPU anchor); `--profile embedder` / `--profile tagger` add the GPU
-engines. On a 16GB card the embedder and tagger are mutually exclusive (see
-docker-compose.yml header); a GPU-less host runs classic-only and every model
+`embedder.yml` / `tagger.yml` / `nsfw.yml`; engine ports 8090/8091/8092/8093).
+One file for the whole stack: `docker compose -f docker-compose.yml up -d` —
+classic always starts (CPU anchor); `--profile embedder` / `--profile tagger` /
+`--profile nsfw` add the GPU engines. On a 16GB card the embedder and tagger are
+mutually exclusive (see docker-compose.yml header); a GPU-less host runs
+classic-only and every model
 endpoint answers `503 {"error": {"code": "model_unavailable"}}` instead of
 crashing (pinned by tests/test_degraded.py).
 

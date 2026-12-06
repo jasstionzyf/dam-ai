@@ -1,0 +1,50 @@
+# dam-ai nsfw engine — port 8093, GPU (shares GPU0 with embedder/tagger).
+# ViT binary NSFW classifier (Falconsai/nsfw_image_detection) served by the
+# shared server.app under DAMAI_ENGINE=nsfw: POST /v1/nsfw, /v1/models lists
+# nsfw-vit only. Weights are loaded offline from the HF cache (HF_HOME=/hf);
+# preprocessing (ViTImageProcessor, 224x224 per the checkpoint) is server-side.
+#
+# Bring-up:
+#   docker compose -f deploy/compose/nsfw.yml up -d
+# Root docker-compose.yml mirrors this definition under profiles: ["nsfw"].
+name: damai-nsfw
+
+services:
+  nsfw:
+    image: dam-ai/embedder:v0.2.1
+    container_name: damai-nsfw
+    restart: unless-stopped
+    ports:
+      - "8093:8093"
+    environment:
+      DAMAI_ENGINE: nsfw
+      DAMAI_NSFW_PORT: "8093"
+      DAMAI_EMBEDDER: "0"
+      DAMAI_NSFW_MODEL: Falconsai/nsfw_image_detection
+      HF_HOME: /hf
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      PYTHONPATH: /app/dam-ai
+      NVIDIA_VISIBLE_DEVICES: "0"
+    volumes:
+      - /data/projects/dam-ai:/app/dam-ai:ro
+      - /data/mlib_data/models/huggingface:/hf:ro
+    command: ["/opt/conda/bin/python", "-m", "nsfw.__main__"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["0"]
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://127.0.0.1:8093/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"

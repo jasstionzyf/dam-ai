@@ -51,13 +51,38 @@ except Exception as e:  # registry ok but manager init failed — refuse, it is 
 else:
     _IMPORT_ERROR = None
 
+# nsfw engine is a dedicated deployment (DAMAI_ENGINE=nsfw, port 8093): the
+# shared app then mounts /v1/nsfw and advertises the nsfw-vit model card.
+# Every other deployment (classic / embedder / tagger) stays byte-for-byte
+# unaffected: no route, no listing entry, no model load. nsfw.api imports
+# without torch (weights load lazily), so a missing engine dep degrades to 503.
+_NSFW_DEPLOYMENT = os.environ.get("DAMAI_ENGINE") == "nsfw"
+_nsfw_engine = None
+_nsfw_cards: list[dict[str, Any]] = []
+_nsfw_import_error: str | None = None
+if _NSFW_DEPLOYMENT:
+    try:
+        from nsfw import engine as _nsfw_engine
+        from nsfw.api import MODEL_CARDS as _nsfw_cards
+    except ImportError as e:  # pragma: no cover - torch/PIL absent
+        _nsfw_import_error = str(e)
+
 app = FastAPI(title=SERVICE_NAME, version=SERVICE_VERSION, docs_url="/docs", redoc_url=None)
+
+if _NSFW_DEPLOYMENT:
+    from nsfw.api import nsfw as _nsfw_handler
+
+    @app.post("/v1/nsfw")
+    async def v1_nsfw(request: Request) -> JSONResponse:
+        return await _nsfw_handler(request)
 
 
 @app.on_event("startup")
 def _start_model_loading() -> None:
     if _manager is not None:
         _manager.start()
+    if _nsfw_engine is not None:
+        _nsfw_engine.start_loading()
 
 
 @app.exception_handler(HTTPException)
@@ -77,6 +102,27 @@ def healthz() -> dict[str, Any]:
 @app.get("/readyz")
 def readyz() -> JSONResponse:
     """Readiness: registry loaded (startup gate) + per-model embedder states."""
+    if _NSFW_DEPLOYMENT:
+        # nsfw deployment: readiness is "weights loaded", not "process up".
+        snap = (_nsfw_engine.snapshot() if _nsfw_engine is not None
+                else {"status": "error", "error": _nsfw_import_error})
+        status = {"idle": "loading", "loading": "loading",
+                  "ready": "ready", "error": "degraded"}.get(snap["status"], snap["status"])
+        body = {
+            "status": status,
+            "engine": "nsfw",
+            "registry_models": len(REGISTRY),
+            "models": {
+                card["id"]: {
+                    "state": snap["status"],
+                    "device": snap.get("device"),
+                    "load_ms": snap.get("load_ms"),
+                    "error": snap.get("error"),
+                }
+                for card in _nsfw_cards
+            },
+        }
+        return JSONResponse(status_code=200, content=body)
     if _manager is None:
         classic_enabled = "classic.api" in sys.modules
         body: dict[str, Any] = {
@@ -106,6 +152,10 @@ def readyz() -> JSONResponse:
 @app.get("/v1/models")
 def list_models() -> JSONResponse:
     """OpenAI-style model list, extended with dam_ai metadata."""
+    if _NSFW_DEPLOYMENT:
+        # The nsfw engine serves exactly one model; registry embedding models
+        # are not part of this deployment (DAMAI_EMBEDDER=0), so don't list them.
+        return JSONResponse({"object": "list", "data": _nsfw_cards})
     data = []
     for spec in REGISTRY.values():
         data.append({
@@ -119,6 +169,12 @@ def list_models() -> JSONResponse:
 
 @app.get("/v1/models/{model_id}")
 def get_model(model_id: str) -> dict[str, Any]:
+    if _NSFW_DEPLOYMENT:
+        for card in _nsfw_cards:
+            if card["id"] == model_id:
+                return card
+        # registry embedding models are not served by this deployment
+        raise HTTPException(status_code=404, detail=f"unknown model: {model_id}")
     spec = REGISTRY.get(model_id)
     if spec is None:
         raise HTTPException(status_code=404, detail=f"unknown model: {model_id}")
