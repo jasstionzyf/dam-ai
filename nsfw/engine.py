@@ -90,6 +90,12 @@ def _load() -> None:
         model.eval()
 
         device = "cuda" if (DEVICE_PREF == "cuda" and torch.cuda.is_available()) else "cpu"
+        if device == "cpu":
+            # 8 intra-op threads sit on the 8 P-cores of the i7-13700K: measured
+            # 44.7ms vs 66.8ms at 16 threads (oversubscription is slower), 76ms at 4.
+            threads = max(1, int(os.environ.get("DAMAI_NSFW_THREADS", "8")))
+            torch.set_num_threads(threads)
+            logger.info("nsfw CPU: torch.set_num_threads(%d)", threads)
         model.to(device)
 
         # Honest check: the score index must be the "nsfw" class, whatever the

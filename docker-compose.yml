@@ -155,7 +155,9 @@ services:
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
       PYTHONPATH: /app/dam-ai
-      DAMAI_NSFW_DEVICE: cpu   # ViT-B forward 62-102ms on CPU; GPU 留给 tagger/embedder
+      DAMAI_NSFW_DEVICE: cpu
+      DAMAI_NSFW_THREADS: "8"   # 8 P-cores: 44.7ms vs 66.8ms at 16 threads
+      OMP_NUM_THREADS: "8"
     volumes:
       - .:/app/dam-ai:ro
       - /data/mlib_data/models/huggingface:/hf:ro
