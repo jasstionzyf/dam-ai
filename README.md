@@ -22,6 +22,8 @@ dam-ai is the AI engine of the open-source DAM stack. Two independent inference 
 | `POST /v1/tagging` | Batch tagging with versioned task templates (prompt + json schema + inference params) |
 | `POST /v1/chat/completions` | Pass-through to vLLM (escape hatch, OpenAI-compatible) |
 | `POST /v1/classify` | Classical CV models (color features / palette) via image + task |
+| `POST /v1/nsfw` | NSFW binary classifier score (`nsfw-vit`, CPU engine :8093) |
+| `POST /v1/translate` | zh↔en translation (`opus-mt-zh-en` / `opus-mt-en-zh`, CPU engine :8094) |
 | `GET /healthz` `GET /readyz` | Liveness / model-loaded readiness |
 
 Design principles:
@@ -63,14 +65,21 @@ DAMAI_ENGINE=nsfw DAMAI_EMBEDDER=0 HF_HOME=/data/mlib_data/models/huggingface \
 curl -s localhost:8093/v1/nsfw -H 'Content-Type: application/json' -d '{
   "model": "nsfw-vit",
   "inputs": [{"id": "a1", "image_url": "https://example.com/a.jpg"}]}'
+
+# 5. translator engine (Marian opus-mt zh<->en, HF cache, CPU only) — :8094
+DAMAI_ENGINE=translator DAMAI_EMBEDDER=0 HF_HOME=/data/mlib_data/models/huggingface \
+  .venv/bin/python -m translator.__main__
+curl -s localhost:8094/v1/translate -H 'Content-Type: application/json' -d '{
+  "model": "opus-mt-zh-en",
+  "inputs": [{"id": "q1", "text": "一个女孩戴着围巾"}]}'
 ```
 
 Container bring-up (the supported production path) is one compose file per
 engine: `docker compose -f deploy/compose/classic.yml up -d` (same pattern for
-`embedder.yml` / `tagger.yml` / `nsfw.yml`; engine ports 8090/8091/8092/8093).
+`embedder.yml` / `tagger.yml` / `nsfw.yml` / `translator.yml`; engine ports 8090/8091/8092/8093/8094).
 One file for the whole stack: `docker compose -f docker-compose.yml up -d` —
 classic always starts (CPU anchor); `--profile embedder` / `--profile tagger` /
-`--profile nsfw` add the GPU engines. On a 16GB card the embedder and tagger are
+`--profile nsfw` / `--profile translator` add the extra engines (translator is CPU-only). On a 16GB card the embedder and tagger are
 mutually exclusive (see docker-compose.yml header); a GPU-less host runs
 classic-only and every model
 endpoint answers `503 {"error": {"code": "model_unavailable"}}` instead of

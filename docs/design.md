@@ -17,7 +17,7 @@ dam-ai (monorepo)
 
 部署拓扑（已裁决：方案 B，无统一网关层）：
 - 每 engine 一个独立 compose service，内置完整 server 代码，各自占用独立端口：
-  embedder=8090 / tagger=8091 / classic=8092（classic 无 GPU 也能跑）
+  embedder=8090 / tagger=8091 / classic=8092（classic 无 GPU 也能跑） / nsfw=8093 / translator=8094（CPU）
 - 一个 service 内可注册多个模型（registry 寻址，请求 model 字段区分），不做路由层/服务发现
 - GPU 配额隔离 = 容器级隔离；某模型需独占 GPU 时拆独立 service（新端口），上游 LB URL 列表追加即可
 - 各 service 只暴露自己 engine 的端点（embedder 无 /v1/tagging，tagger 无 /v1/embeddings）
@@ -38,6 +38,7 @@ GET  /v1/models              # 模型自描述：dims / modalities / normalized
 POST /v1/tagging             # 批量打标（模板层）
 POST /v1/classify            # 传统视觉模型（image + task → scores）
 POST /v1/nsfw                # NSFW 二分类打分（独立轻量引擎 :8093）
+POST /v1/translate           # 中英互译（独立 CPU 轻量引擎 :8094）
 POST /v1/chat/completions    # vLLM 透传（逃生口）
 GET  /healthz   GET /readyz
 ```
@@ -177,7 +178,33 @@ output schema 恒一致（失败 item 走既有 error 通道，不静默吞）�
   `/readyz` 在权重加载完成前返回 `loading`，加载失败返回 `degraded`；其余引擎部署的响应不变。
 - 单图 p50 ≈15ms（GPU, batch=1），常驻显存 ≈0.8G。
 
-### 6. /v1/models
+### 6. /v1/translate（中英互译，独立 CPU 轻量引擎）
+
+```json
+// 请求（批量；model 名即方向：opus-mt-zh-en / opus-mt-en-zh，inputs 硬上限 64）
+{"model": "opus-mt-zh-en",
+ "inputs": [{"id": "q1", "text": "一个女孩戴着围巾"}]}
+// 响应：与输入同序
+{"model": "opus-mt-zh-en",
+ "results": [{"id": "q1", "text": "A girl with a scarf."}]}
+```
+
+- 模型：`Helsinki-NLP/opus-mt-zh-en`（中→英）+ `Helsinki-NLP/opus-mt-en-zh`（英→中），
+  Marian opus-mt，各 ~77M 参数 / ~300MB，`num_beams=4`、`max_length=512`（单条超长按 token 截断）。
+- 部署：`DAMAI_ENGINE=translator`，端口 8094，复用 `server.app` 与 dam-ai 现有镜像；**纯 CPU**
+  （`DAMAI_TRANSLATE_DEVICE=cpu`、`DAMAI_TRANSLATE_THREADS=8` + `OMP_NUM_THREADS=8`，不申请 GPU），
+  权重从 HF 缓存离线加载（compose 挂 `HF_HOME=/hf` + `HF_HUB_OFFLINE=1`），**不进 registry/models.yaml**
+  （registry 按 `/models` 本地路径寻址 embedding 模型，翻译模型按 HF repo id 离线加载，与 nsfw 同理）。
+- 契约细节：`model` 非法 → 400；`inputs` 缺 `text` → 400；超 64 条 → 413；逐项隔离（单条失败
+  返回 `{"id", "text": null, "error"}` 不影响同批）；空串/全空白原样返回；模型未就绪 → 503
+  `model_not_ready`；400/413 沿用 FastAPI `{"detail": ...}`，503 用 OpenAI 风格
+  `{error:{message,type,code}}`（与 nsfw 引擎一致）。
+- `/v1/models` 只列两张翻译卡（`task=translation`、`modalities=[text]`、`pair=zh-en/en-zh`），
+  `/readyz` 在权重加载完成前返回 `loading`；其余引擎部署的响应不变。
+- 实测（8 线程 CPU）：单句 p50 ≈62ms（zh→en）/ ≈76ms（en→zh），batch 64 ≈1.6s，
+  常驻内存 ≈1.1–1.3GiB，`kill -9` 后 ≈4.6s 回 ready。
+
+### 7. /v1/models
 
 ```json
 {"object": "list", "data": [{
