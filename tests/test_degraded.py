@@ -110,7 +110,7 @@ def _root_compose() -> dict:
 
 def test_root_compose_engines_with_profiles():
     doc = _root_compose()
-    assert set(doc["services"]) == {"classic", "embedder", "tagger", "nsfw"}
+    assert set(doc["services"]) == {"classic", "embedder", "tagger", "nsfw", "translator"}
     # classic = degraded-mode anchor: always up, CPU-only, embedder manager off
     classic = doc["services"]["classic"]
     assert classic["environment"]["DAMAI_EMBEDDER"] == "0"
@@ -120,6 +120,8 @@ def test_root_compose_engines_with_profiles():
     assert doc["services"]["tagger"]["profiles"] == ["tagger"]
     assert doc["services"]["nsfw"]["profiles"] == ["nsfw"]
     assert doc["services"]["nsfw"]["environment"]["DAMAI_ENGINE"] == "nsfw"
+    assert doc["services"]["translator"]["profiles"] == ["translator"]
+    assert doc["services"]["translator"]["environment"]["DAMAI_ENGINE"] == "translator"
 
 
 def test_root_compose_matches_standalone_files():
@@ -127,7 +129,8 @@ def test_root_compose_matches_standalone_files():
     for svc, standalone, port in [("classic", "classic.yml", "8092:8092"),
                                   ("embedder", "embedder.yml", "8090:8090"),
                                   ("tagger", "tagger.yml", "8091:8091"),
-                                  ("nsfw", "nsfw.yml", "8093:8093")]:
+                                  ("nsfw", "nsfw.yml", "8093:8093"),
+                                  ("translator", "translator.yml", "8094:8094")]:
         doc = yaml.safe_load((ROOT / "deploy" / "compose" / standalone)
                              .read_text(encoding="utf-8"))
         body = next(iter(doc["services"].values()))
@@ -162,4 +165,21 @@ def test_root_compose_nsfw_mounts():
     assert any(v.endswith(":/app/dam-ai:ro") for v in mounts), mounts
     assert svc["environment"]["HF_HOME"] == "/hf"
     assert svc["environment"]["HF_HUB_OFFLINE"] == "1"
+    assert svc["restart"] == "unless-stopped"
+
+
+def test_root_compose_translator_mounts():
+    """translator loads Marian weights offline from the HF cache, CPU only, code
+    from the repo mount — both read-only."""
+    svc = _root_compose()["services"]["translator"]
+    mounts = svc["volumes"]
+    assert any(v.startswith("/data/mlib_data/models/huggingface")
+               and v.endswith(":ro") for v in mounts), mounts
+    assert any(v.endswith(":/app/dam-ai:ro") for v in mounts), mounts
+    env = svc["environment"]
+    assert env["HF_HOME"] == "/hf"
+    assert env["HF_HUB_OFFLINE"] == "1"
+    assert env["DAMAI_TRANSLATE_DEVICE"] == "cpu"
+    assert env["DAMAI_TRANSLATE_THREADS"] == "8"
+    assert "NVIDIA_VISIBLE_DEVICES" not in env
     assert svc["restart"] == "unless-stopped"

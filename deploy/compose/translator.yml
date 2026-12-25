@@ -1,0 +1,43 @@
+# dam-ai translator engine — port 8094, CPU (Marian opus-mt zh<->en, no GPU).
+# Serves POST /v1/translate and two model cards (opus-mt-zh-en / opus-mt-en-zh)
+# via the shared server.app under DAMAI_ENGINE=translator. Weights load offline
+# from the HF cache (HF_HOME=/hf).
+#
+# Bring-up:
+#   docker compose -f deploy/compose/translator.yml up -d
+# Root docker-compose.yml mirrors this definition under profiles: ["translator"].
+name: damai-translator
+
+services:
+  translator:
+    image: dam-ai/embedder:v0.2.1
+    container_name: damai-translator
+    restart: unless-stopped
+    ports:
+      - "8094:8094"
+    environment:
+      DAMAI_ENGINE: translator
+      DAMAI_TRANSLATE_PORT: "8094"
+      DAMAI_EMBEDDER: "0"
+      HF_HOME: /hf
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      PYTHONPATH: /app/dam-ai
+      DAMAI_TRANSLATE_DEVICE: cpu
+      DAMAI_TRANSLATE_THREADS: "8"
+      OMP_NUM_THREADS: "8"
+    volumes:
+      - /data/projects/dam-ai:/app/dam-ai:ro
+      - /data/mlib_data/models/huggingface:/hf:ro
+    command: ["/opt/conda/bin/python", "-m", "translator.__main__"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://127.0.0.1:8094/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"

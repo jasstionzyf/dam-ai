@@ -171,3 +171,40 @@ services:
     logging:
       driver: json-file
       options: { max-size: "50m", max-file: "3" }
+
+  translator:
+    profiles: ["translator"]
+    # Marian opus-mt zh<->en translator (Helsinki-NLP/opus-mt-zh-en + -en-zh),
+    # CPU :8094. Runs the shared server.app with DAMAI_ENGINE=translator ->
+    # POST /v1/translate and /v1/models listing the two opus-mt cards only.
+    # Weights load offline from the HF cache mount (HF_HOME=/hf); code comes
+    # from the repo mount, so engine changes need no image rebuild.
+    image: dam-ai/embedder:v0.2.1
+    container_name: damai-translator
+    restart: unless-stopped
+    ports:
+      - "8094:8094"
+    environment:
+      DAMAI_ENGINE: translator
+      DAMAI_TRANSLATE_PORT: "8094"
+      DAMAI_EMBEDDER: "0"
+      HF_HOME: /hf
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      PYTHONPATH: /app/dam-ai
+      DAMAI_TRANSLATE_DEVICE: cpu
+      DAMAI_TRANSLATE_THREADS: "8"
+      OMP_NUM_THREADS: "8"
+    volumes:
+      - .:/app/dam-ai:ro
+      - /data/mlib_data/models/huggingface:/hf:ro
+    command: ["/opt/conda/bin/python", "-m", "translator.__main__"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://127.0.0.1:8094/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "3" }

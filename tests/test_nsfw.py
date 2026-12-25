@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 pytest.importorskip("fastapi")
 
 from nsfw import engine  # noqa: E402  (no torch import at module level)
-from nsfw.api import MODEL_CARDS, MAX_BATCH  # noqa: E402
+from nsfw.api import MAX_BATCH, MODEL_CARDS  # noqa: E402
 
 
 def test_max_batch_is_8():

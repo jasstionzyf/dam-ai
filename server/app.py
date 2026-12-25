@@ -67,6 +67,23 @@ if _NSFW_DEPLOYMENT:
     except ImportError as e:  # pragma: no cover - torch/PIL absent
         _nsfw_import_error = str(e)
 
+# translator engine is a dedicated deployment (DAMAI_ENGINE=translator, port
+# 8094, CPU): the shared app then mounts POST /v1/translate and advertises the
+# two opus-mt model cards. Every other deployment stays byte-for-byte
+# unaffected: no route, no listing entry, no model load. translator.api
+# imports without torch (weights load lazily), so a missing engine dep
+# degrades to 503.
+_TRANSLATOR_DEPLOYMENT = os.environ.get("DAMAI_ENGINE") == "translator"
+_translator_engine = None
+_translator_cards: list[dict[str, Any]] = []
+_translator_import_error: str | None = None
+if _TRANSLATOR_DEPLOYMENT:
+    try:
+        from translator import engine as _translator_engine
+        from translator.api import MODEL_CARDS as _translator_cards
+    except ImportError as e:  # pragma: no cover - torch/transformers absent
+        _translator_import_error = str(e)
+
 app = FastAPI(title=SERVICE_NAME, version=SERVICE_VERSION, docs_url="/docs", redoc_url=None)
 
 if _NSFW_DEPLOYMENT:
@@ -76,6 +93,13 @@ if _NSFW_DEPLOYMENT:
     async def v1_nsfw(request: Request) -> JSONResponse:
         return await _nsfw_handler(request)
 
+if _TRANSLATOR_DEPLOYMENT:
+    from translator.api import translate as _translate_handler
+
+    @app.post("/v1/translate")
+    async def v1_translate(request: Request) -> JSONResponse:
+        return await _translate_handler(request)
+
 
 @app.on_event("startup")
 def _start_model_loading() -> None:
@@ -83,6 +107,8 @@ def _start_model_loading() -> None:
         _manager.start()
     if _nsfw_engine is not None:
         _nsfw_engine.start_loading()
+    if _translator_engine is not None:
+        _translator_engine.start_loading()
 
 
 @app.exception_handler(HTTPException)
@@ -102,6 +128,32 @@ def healthz() -> dict[str, Any]:
 @app.get("/readyz")
 def readyz() -> JSONResponse:
     """Readiness: registry loaded (startup gate) + per-model embedder states."""
+    if _TRANSLATOR_DEPLOYMENT:
+        # translator deployment: readiness is "both directions loaded".
+        snap = (_translator_engine.snapshot() if _translator_engine is not None
+                else {"status": "error", "error": _translator_import_error,
+                      "models": {}})
+        status = {"idle": "loading", "loading": "loading",
+                  "ready": "ready", "error": "degraded"}.get(snap["status"], snap["status"])
+        models: dict[str, Any] = {
+            name: {
+                "state": info.get("status"),
+                "device": info.get("device"),
+                "load_ms": info.get("load_ms"),
+                "error": info.get("error"),
+            }
+            for name, info in (snap.get("models") or {}).items()
+        }
+        for card in _translator_cards:
+            models.setdefault(card["id"], {"state": "error",
+                                           "error": _translator_import_error})
+        body = {
+            "status": status,
+            "engine": "translator",
+            "registry_models": len(REGISTRY),
+            "models": models,
+        }
+        return JSONResponse(status_code=200, content=body)
     if _NSFW_DEPLOYMENT:
         # nsfw deployment: readiness is "weights loaded", not "process up".
         snap = (_nsfw_engine.snapshot() if _nsfw_engine is not None
@@ -152,6 +204,10 @@ def readyz() -> JSONResponse:
 @app.get("/v1/models")
 def list_models() -> JSONResponse:
     """OpenAI-style model list, extended with dam_ai metadata."""
+    if _TRANSLATOR_DEPLOYMENT:
+        # The translator engine serves exactly two opus-mt cards; registry
+        # embedding models are not part of this deployment (DAMAI_EMBEDDER=0).
+        return JSONResponse({"object": "list", "data": _translator_cards})
     if _NSFW_DEPLOYMENT:
         # The nsfw engine serves exactly one model; registry embedding models
         # are not part of this deployment (DAMAI_EMBEDDER=0), so don't list them.
@@ -169,8 +225,9 @@ def list_models() -> JSONResponse:
 
 @app.get("/v1/models/{model_id}")
 def get_model(model_id: str) -> dict[str, Any]:
-    if _NSFW_DEPLOYMENT:
-        for card in _nsfw_cards:
+    if _TRANSLATOR_DEPLOYMENT or _NSFW_DEPLOYMENT:
+        cards = _translator_cards if _TRANSLATOR_DEPLOYMENT else _nsfw_cards
+        for card in cards:
             if card["id"] == model_id:
                 return card
         # registry embedding models are not served by this deployment
