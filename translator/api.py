@@ -50,6 +50,26 @@ MODEL_CARDS: list[dict] = [
         },
     }
     for name, pair in (("opus-mt-zh-en", "zh-en"), ("opus-mt-en-zh", "en-zh"))
+] + [
+    {
+        "id": name,
+        "object": "model",
+        "owned_by": "dam-ai",
+        "dam_ai": {
+            "task": "translation",
+            "modalities": ["text"],
+            "pair": pair,
+            "engine": "llama.cpp",
+            "loader": "gguf",
+            "backend": "llama_server",
+            "hf_model": engine.HYMT3_MODEL_ID,
+            "gguf": engine.HYMT3_GGUF,
+            "device": engine.HYMT3_DEVICE,
+            "quant": "Q4_K_M" if "Q4_K_M" in engine.HYMT3_GGUF else None,
+        },
+    }
+    for name, pair in (("hy-mt3-zh-en", "zh-en"), ("hy-mt3-en-zh", "en-zh"))
+    if name in engine.HYMT3_MODEL_NAMES
 ]
 
 

@@ -110,7 +110,8 @@ def _root_compose() -> dict:
 
 def test_root_compose_engines_with_profiles():
     doc = _root_compose()
-    assert set(doc["services"]) == {"classic", "embedder", "tagger", "nsfw", "translator"}
+    assert set(doc["services"]) == {"classic", "embedder", "tagger", "nsfw", "translator",
+                                    "translator-llama"}
     # classic = degraded-mode anchor: always up, CPU-only, embedder manager off
     classic = doc["services"]["classic"]
     assert classic["environment"]["DAMAI_EMBEDDER"] == "0"

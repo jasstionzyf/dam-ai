@@ -142,7 +142,7 @@ def _load_real():
     import os
 
     os.environ.setdefault("HF_HOME", _HF_HOME)
-    for name in engine.MODEL_NAMES:
+    for name in engine.OPUS_MODEL_NAMES:
         engine._load_one(name)
 
 

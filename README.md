@@ -23,7 +23,7 @@ dam-ai is the AI engine of the open-source DAM stack. Two independent inference 
 | `POST /v1/chat/completions` | Pass-through to vLLM (escape hatch, OpenAI-compatible) |
 | `POST /v1/classify` | Classical CV models (color features / palette) via image + task |
 | `POST /v1/nsfw` | NSFW binary classifier score (`nsfw-vit`, CPU engine :8093) |
-| `POST /v1/translate` | zh↔en translation (`opus-mt-zh-en` / `opus-mt-en-zh`, CPU engine :8094) |
+| `POST /v1/translate` | zh↔en translation (`opus-mt-zh-en`/`opus-mt-en-zh` Marian + `hy-mt3-zh-en`/`hy-mt3-en-zh` Hy-MT3-1.8B Q4_K_M on llama.cpp; :8094) |
 | `GET /healthz` `GET /readyz` | Liveness / model-loaded readiness |
 
 Design principles:
@@ -76,7 +76,7 @@ curl -s localhost:8094/v1/translate -H 'Content-Type: application/json' -d '{
 
 Container bring-up (the supported production path) is one compose file per
 engine: `docker compose -f deploy/compose/classic.yml up -d` (same pattern for
-`embedder.yml` / `tagger.yml` / `nsfw.yml` / `translator.yml`; engine ports 8090/8091/8092/8093/8094).
+`embedder.yml` / `tagger.yml` / `nsfw.yml` / `translator.yml` (+ `translator-gpu.yml` override for Hy-MT3 on CUDA); engine ports 8090/8091/8092/8093/8094, Hy-MT3 llama-server :8104).
 One file for the whole stack: `docker compose -f docker-compose.yml up -d` —
 classic always starts (CPU anchor); `--profile embedder` / `--profile tagger` /
 `--profile nsfw` / `--profile translator` add the extra engines (translator is CPU-only). On a 16GB card the embedder and tagger are

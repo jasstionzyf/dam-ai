@@ -1,0 +1,42 @@
+# GPU override for the Hy-MT3 llama.cpp backend.
+#
+# Default (translator.yml alone) runs Hy-MT3 on the CPU llama.cpp container
+# (`ghcr.io/ggml-org/llama.cpp:server`, -ngl 0). This override swaps in the
+# separate CUDA container (`:server-cuda`, all layers on the GPU):
+#
+#   docker compose -f deploy/compose/translator.yml \
+#                  -f deploy/compose/translator-gpu.yml up -d
+#
+# Pick the GPU with DAMAI_HYMT3_GPU (device id, default 0) if the host has
+# more than one card. The dam-ai translator process itself stays on CPU; only
+# the llama-server container uses the GPU.
+services:
+  translator:
+    environment:
+      DAMAI_HYMT3_DEVICE: gpu
+
+  translator-llama:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    command:
+      - "-m"
+      - "/models/Hy-MT3-1.8B-Q4_K_M.gguf"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8104"
+      - "-c"
+      - "2048"
+      - "-ngl"
+      - "99"
+      - "-np"
+      - "4"
+      - "--jinja"
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=${DAMAI_HYMT3_GPU:-0}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${DAMAI_HYMT3_GPU:-0}"]
+              capabilities: [gpu]

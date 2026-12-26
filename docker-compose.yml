@@ -195,6 +195,11 @@ services:
       DAMAI_TRANSLATE_DEVICE: cpu
       DAMAI_TRANSLATE_THREADS: "8"
       OMP_NUM_THREADS: "8"
+      # Hy-MT3 backend (llama-server container, CPU by default; GPU override in
+      # deploy/compose/translator-gpu.yml)
+      DAMAI_HYMT3_URL: http://damai-translator-llama:8104
+      DAMAI_HYMT3_DEVICE: cpu
+      DAMAI_HYMT3_CONCURRENCY: "4"
     volumes:
       - .:/app/dam-ai:ro
       - /data/mlib_data/models/huggingface:/hf:ro
@@ -205,6 +210,41 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "3" }
+
+  translator-llama:
+    profiles: ["translator"]
+    # Hy-MT3-1.8B Q4_K_M on llama.cpp (CPU image, -ngl 0). GPU = separate
+    # container via deploy/compose/translator-gpu.yml (server-cuda, -ngl 99).
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: damai-translator-llama
+    restart: unless-stopped
+    command:
+      - "-m"
+      - "/models/Hy-MT3-1.8B-Q4_K_M.gguf"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8104"
+      - "-c"
+      - "2048"
+      - "-ngl"
+      - "0"
+      - "-t"
+      - "8"
+      - "-np"
+      - "4"
+      - "--jinja"
+    volumes:
+      - /data1/mlib_data/zhaoyufei_cache/soujpg/models/hy-mt3-1.8b:/models:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://127.0.0.1:8104/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     logging:
       driver: json-file
       options: { max-size: "50m", max-file: "3" }

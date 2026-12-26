@@ -191,10 +191,21 @@ output schema 恒一致（失败 item 走既有 error 通道，不静默吞）�
 
 - 模型：`Helsinki-NLP/opus-mt-zh-en`（中→英）+ `Helsinki-NLP/opus-mt-en-zh`（英→中），
   Marian opus-mt，各 ~77M 参数 / ~300MB，`num_beams=4`、`max_length=512`（单条超长按 token 截断）。
+- 第二个后端 **Hy-MT3-1.8B-GGUF（Q4_K_M，tencent/Hy-MT3-1.8B-GGUF）**：由独立 llama.cpp
+  容器（`ghcr.io/ggml-org/llama.cpp:server` CPU / `:server-cuda` GPU）跑 llama-server，
+  translator 进程通过 `DAMAI_HYMT3_URL`（compose 内置 `http://translator-llama:8104`）调它的
+  `/v1/chat/completions`，固定 prompt
+  `Translate the following segment into <English|Chinese>, without additional explanation: <text>`。
+  模型名编码方向：`hy-mt3-zh-en` / `hy-mt3-en-zh`（同一 llama-server 两份卡）；
+  `DAMAI_HYMT3_URL` 未设置时不出现这两张卡（旧部署零变化）。设备由 llama.cpp 容器决定：
+  默认 CPU 容器（`-ngl 0`），GPU 用 `deploy/compose/translator-gpu.yml` override
+  （`server-cuda` 容器 + `-ngl 99` + nvidia runtime，`DAMAI_HYMT3_GPU` 选卡），
+  `/readyz` 通过轮询 llama-server `/health` 报 hy-mt3 卡状态。
 - 部署：`DAMAI_ENGINE=translator`，端口 8094，复用 `server.app` 与 dam-ai 现有镜像；**纯 CPU**
   （`DAMAI_TRANSLATE_DEVICE=cpu`、`DAMAI_TRANSLATE_THREADS=8` + `OMP_NUM_THREADS=8`，不申请 GPU），
   权重从 HF 缓存离线加载（compose 挂 `HF_HOME=/hf` + `HF_HUB_OFFLINE=1`），**不进 registry/models.yaml**
   （registry 按 `/models` 本地路径寻址 embedding 模型，翻译模型按 HF repo id 离线加载，与 nsfw 同理）。
+  Hy-MT3 的 GGUF 权重挂 `translator-llama` 容器 `/models/Hy-MT3-1.8B-Q4_K_M.gguf`，不经过 translator 进程。
 - 契约细节：`model` 非法 → 400；`inputs` 缺 `text` → 400；超 64 条 → 413；逐项隔离（单条失败
   返回 `{"id", "text": null, "error"}` 不影响同批）；空串/全空白原样返回；模型未就绪 → 503
   `model_not_ready`；400/413 沿用 FastAPI `{"detail": ...}`，503 用 OpenAI 风格
